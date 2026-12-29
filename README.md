@@ -20,11 +20,18 @@
 每次巡检写：`~/.dsh/system-sweeper/reports/latest.md`、时间戳报告、`last.json`、`ledger.jsonl`。
 
 ## 工具
+- `sweeper_handle`（v1.2.0）：**单条处置按权限判定**。不带参数 → 返回「已解决 / 待确认 / 只报告」三分类台账（写 `reports/latest_handle.md`）；传 `finding_id`（或 `category`）→ `auto` 自动执行可逆修复并复验（过期临时文件改名归档→复扫→写读数与状态）；`confirm` 需 `confirm=true`；`report_only` 说明规则依据与最小动作不越权。
 - `sweeper_fix`（v1.1.0）：执行「扫描→自动处置（过期临时文件改名归档）→复扫→写 latest_fix.md 与台账」的完整闭环，不等待人工操作；可逆项自动处理，不可安全自动处理的项在报告里写明原因与责任方。
 - `sweeper_scan`：只读巡检，返回摘要 + 报告路径。
 - `sweeper_clean`：默认 dry-run；`confirm=true` 才把过期临时文件改名归档（单次≤100）。
 - `sweeper_status`：最近一次巡检摘要与配置。
 - 周期：`intervalMin`（默认 30 分钟）自动闭环（`sweeper_fix`），报告落盘，不打扰用户（`timer.unref()`）。
+
+## finding 结构（v1.2.0 机器可读）
+`id / level / category / title / evidence / samples / root_cause / rule_basis / minimal_action / permission(auto|confirm|report_only) / owner_session / executed / verify_reading / resolution_status`
+
+- 每条 finding 最终落到三态之一：**已解决**（auto 执行并带复验读数）、**待确认**（confirm，给出最小一步）、**只报告**（report_only，给规则依据与责任方）。
+- 根因示例：心跳超时但 `tasks.json` 更新更近 → 判「心跳非实时（插件功能在）」并派单给插件刷新心跳；自动任务 verify 产物缺失（读 `~/.dsh/autonomy-core/schedule.json`，可配 `scheduleFile`）→ 「重跑/补采并验证下一交易日」；临时文件未满 `staleDays` 天 → 不归档，只提示。
 
 ## 安装
 

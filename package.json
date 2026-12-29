@@ -1,6 +1,6 @@
 {
   "name": "dsh-system-sweeper",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "DSH 清道夫插件：按用户初衷与红线做本地巡检（跨会话标红/无归属重复受阻任务、workspace 过期临时文件、停滞心跳、疑似明文凭据），按 P1–P3 出报告；可逆项按规矩自动处置（过期临时文件只改名归档 *.sweeper_archived_<时间>，绝不删除）→复扫验证→写前后对比报告与台账。System sweeper for DeepSeek Harness (DSH): local audit of cross-session task leaks, unowned/stalled tasks, stale temp files, stale heartbeats and likely plaintext secrets; auto-fixes reversible items (rename-archive stale temp files, never delete), re-scans to verify, writes before/after reports & ledger. Never changes thresholds, never places orders, never steals focus.",
   "type": "module",
   "main": "index.js",

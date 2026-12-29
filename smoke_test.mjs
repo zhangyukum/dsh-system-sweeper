@@ -25,13 +25,15 @@ writeFileSync(tasksFile, JSON.stringify({ tasks: [
 const tools = {}
 let promptText = ''
 const ctx = { tools: { register: (t) => { tools[t.name] = t } }, get: (k) => k === 'systemPrompt' ? { section: (s) => { promptText = s.text } } : null }
-apply(ctx, { workspace: ws, dataDir: data, tasksFile, intervalMin: 0, staleDays: 3, heartbeats: [hb], heartbeatStaleMin: 180 })
+const scheduleFile = join(root, 'schedule.json')
+apply(ctx, { workspace: ws, dataDir: data, tasksFile, scheduleFile, intervalMin: 0, staleDays: 3, heartbeats: [hb], heartbeatStaleMin: 180 })
 const exec = { sessionId: 'sess-own-cf48293d' }
 let pass = 0, fail = 0
 const ok = (c, m) => { if (c) pass++; else { fail++; console.log('FAIL:', m) } }
 
 ok(name === 'dsh-system-sweeper', 'name')
-ok(Object.keys(tools).length === 4, '4 tools: ' + Object.keys(tools).join(','))
+ok(Object.keys(tools).length === 5, '5 tools: ' + Object.keys(tools).join(','))
+ok(!!tools.sweeper_handle, 'sweeper_handle tool registered')
 ok(/不删除/.test(promptText) && /不改生产阈值/.test(promptText) && /自动改名归档/.test(promptText) && /复扫/.test(promptText), 'prompt has red lines + auto-remediation rule')
 
 let r = await tools.sweeper_scan.execute({}, exec)
@@ -80,6 +82,55 @@ ok(/处置前/.test(fixMd) && /处置后/.test(fixMd) && /绝不删除/.test(fix
 const led = readFileSync(join(data, 'ledger.jsonl'), 'utf8')
 ok(/"action":"autofix"/.test(led), 'autofix ledger written')
 ok(existsSync(newTmp), 'fresh temp file still untouched after auto-fix')
+
+// ---------- v1.2.0: structured findings + sweeper_handle + 4 morning cases ----------
+const last3 = JSON.parse(readFileSync(join(data, 'last.json'), 'utf8'))
+const allStructured = last3.findings.every((f) => f.id && f.root_cause && f.rule_basis && f.minimal_action && f.permission && f.owner_session && f.execution_status !== undefined ? true : (f.id && f.root_cause && f.rule_basis && f.minimal_action && f.permission && f.owner_session && 'executed' in f && 'verify_reading' in f && f.resolution_status))
+ok(allStructured, 'every finding has machine-readable fields (id/root_cause/rule_basis/minimal_action/permission/executed/verify_reading/resolution_status)')
+const hbF = last3.findings.find((f) => f.category === '停滞心跳')
+ok(hbF && /非实时/.test(hbF.root_cause) && hbF.permission === 'report_only', 'case2: heartbeat non-realtime detected (tasks.json newer) -> report_only + root cause')
+ok(/刷新心跳/.test(hbF.minimal_action), 'case2: minimal action routes to plugin heartbeat refresh')
+const noOwnerF = last3.findings.find((f) => f.category === '任务无归属')
+ok(noOwnerF && noOwnerF.permission === 'confirm' && /回填 sessionId/.test(noOwnerF.minimal_action), 'case1: unowned task -> confirm + fill sessionId action')
+const tempF = last3.findings.find((f) => f.category === '临时垃圾')
+ok(tempF && tempF.permission === 'report_only' && /未满|未过期/.test(tempF.root_cause), 'case3: fresh temp not archived -> report_only (未过期)')
+ok(existsSync(newTmp), 'case3: fresh temp still exists')
+
+// schedule missing verify artifact (case 4)
+const existArt = join(root, 'ok_artifact.md'); writeFileSync(existArt, 'ok', 'utf8')
+writeFileSync(scheduleFile, JSON.stringify({ tasks: [
+  { id: 'ok_task', enabled: true, verify: existArt },
+  { id: 'intraday_proof_final', enabled: true, verify: join(root, 'snap_20261229.csv') },
+] }), 'utf8')
+let hr = await tools.sweeper_handle.execute({}, exec)
+let hj = JSON.parse(hr.result)
+ok(hj.mode === 'list' && Array.isArray(hj.findings) && existsSync(join(data, 'reports', 'latest_handle.md')), 'handle list mode writes 三分类台账 latest_handle.md')
+ok(hj.findings.some((x) => x.category === '产物缺失'), 'case4: missing verify artifact detected via schedule.json')
+let mr = await tools.sweeper_scan.execute({}, exec)
+ok(/产物缺失/.test(mr.result) && !mr.result.includes('ok_task→') && mr.result.includes('intraday_proof_final→snap_20261229.csv'), 'case4: only missing verify task reported')
+
+// handle auto temp finding -> archive + verify + resolved
+const oldFix2 = join(ws, '_tmp_old_handle.txt'); writeFileSync(oldFix2, 'old', 'utf8'); utimesSync(oldFix2, old, old)
+mr = await tools.sweeper_scan.execute({}, exec)
+const scanJson = JSON.parse(readFileSync(join(data, 'last.json'), 'utf8'))
+const tf2 = scanJson.findings.find((f) => f.category === '临时垃圾')
+ok(tf2 && tf2.permission === 'auto', 'expired temp finding -> permission auto')
+hr = await tools.sweeper_handle.execute({ finding_id: tf2.id }, exec)
+hj = JSON.parse(hr.result)
+ok(hj.mode === 'one' && hj.finding.executed === true && hj.finding.resolution_status === 'resolved', 'handle auto archives and resolves: ' + JSON.stringify(hj.finding.resolution_status))
+ok(/过期临时文件 1→0/.test(hj.finding.verify_reading), 'handle verify_reading has before→after: ' + hj.finding.verify_reading)
+ok(!existsSync(oldFix2) && readdirSync(ws).some((n) => n.startsWith('_tmp_old_handle.txt.sweeper_archived_')), 'handle renamed old temp (not deleted)')
+
+// handle report_only heartbeat
+const scanJson2 = JSON.parse(readFileSync(join(data, 'last.json'), 'utf8'))
+const hbF2 = scanJson2.findings.find((f) => f.category === '停滞心跳')
+hr = await tools.sweeper_handle.execute({ finding_id: '停滞心跳' }, exec)
+hj = JSON.parse(hr.result)
+ok(hj.mode === 'one' && hj.outcome.action === 'report_only' && hj.finding.executed === false, 'handle report_only does not execute')
+hr = await tools.sweeper_handle.execute({ finding_id: 'f_not_exist' }, exec)
+ok(/未找到 finding/.test(hr.result), 'handle unknown finding returns friendly error')
+const led2 = readFileSync(join(data, 'ledger.jsonl'), 'utf8')
+ok(/"action":"handle"/.test(led2) && /"resolution_status":"resolved"/.test(led2), 'handle ledger entries written (incl resolved)')
 
 console.log(`SMOKE ${fail ? 'FAIL' : 'PASS'} pass=${pass} fail=${fail}`)
 try { rmSync(root, { recursive: true, force: true }) } catch {}
