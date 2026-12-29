@@ -1,7 +1,7 @@
 {
   "name": "dsh-system-sweeper",
-  "version": "1.2.0",
-  "description": "DSH 清道夫插件：按用户初衷与红线做本地巡检（跨会话标红/无归属重复受阻任务、workspace 过期临时文件、停滞心跳、疑似明文凭据），按 P1–P3 出报告；可逆项按规矩自动处置（过期临时文件只改名归档 *.sweeper_archived_<时间>，绝不删除）→复扫验证→写前后对比报告与台账。System sweeper for DeepSeek Harness (DSH): local audit of cross-session task leaks, unowned/stalled tasks, stale temp files, stale heartbeats and likely plaintext secrets; auto-fixes reversible items (rename-archive stale temp files, never delete), re-scans to verify, writes before/after reports & ledger. Never changes thresholds, never places orders, never steals focus.",
+  "version": "1.3.0",
+  "description": "DSH 清道夫插件（家庭医生）：按用户的使用要求、规矩、设计、目的（rules.json 规则文件 + 内置检查）去查错并修复用户目标体系（项目），每 30 分钟巡检——跨会话任务串话、无归属/重复/卡住的任务、过期临时文件、过期结论、停摆心跳（区分真停摆与心跳非实时）、疑似明文凭据、自动任务产物缺失、用户自定义规则违规，P1–P3 出报告；每条发现带根因/规则依据/最小动作/权限判定(auto|confirm|report_only)/复验读数，可逆项按规矩自动处置（过期临时文件只改名归档 *.sweeper_archived_<时间>，绝不删除）并复扫验证写台账；不能自动处理的写明原因/责任方/最小一步。System sweeper / family doctor for DSH: checks and fixes your target project against your own requirements, rules, design and purpose via a rules.json engine (file_fresh / file_exists / forbidden / temp_archive) plus built-in audits (cross-conversation task leaks, unowned/duplicate/stalled tasks, stale temp files, stale conclusions, non-realtime heartbeats, likely plaintext secrets, missing scheduled artifacts). Findings carry root cause, rule basis, minimal action, permission (auto|confirm|report_only) and verification readings; auto-fixes reversible items by rename-archive (never deletes), re-scans to verify, writes ledgers. Never deletes, never changes thresholds, never places orders, never steals focus.",
   "type": "module",
   "main": "index.js",
   "exports": { ".": "./index.js", "./package.json": "./package.json" },

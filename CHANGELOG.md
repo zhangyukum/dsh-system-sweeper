@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.3.0 — 2026-12-29
+
+- **按用户要求/规矩/设计/目的查错并修复目标体系（项目）**：新增规则引擎 `~/.dsh/system-sweeper/rules.json`（可用 config `rulesFile` 覆盖），每条规则可声明 `id / name / type / level / permission / root_cause / rule_basis / minimal_action / owner_session`，支持四类规则：
+  - `file_fresh`：要求某产物在 `maxAgeMin` 内更新（超时/缺失 → 规则违规 finding，给根因「产物过期/缺失」）。
+  - `file_exists`：要求某文件/产物存在（缺失 → 规则违规，permission 可配 confirm）。
+  - `forbidden`：某文件/目录中不得命中禁止模式（如明文密钥/本机路径；命中 → 规则违规 P1，只报不显示内容）。
+  - `temp_archive`：某目录下某模式文件过期 ≥ `staleDays` → 规则违规 permission auto，`sweeper_handle` 自动改名归档 `*.sweeper_archived_<时间>` 并复扫销项（绝不删除）。
+- **新增「过期结论」巡检**：workspace 内「最新/结论」类 `.md`（文件名含 最新/结论）超过 `conclusionStaleDays`（默认 7 天，可配）未更新 → P2 过期结论 finding（permission=confirm，最小动作「复核该结论是否仍成立，必要时重跑并更新」）。
+- `sweeper_scan` 摘要与 `last.json` 增加 `rulesChecked` 与 `conclusionStaleDays`；`sweeper_handle` 支持规则类 `temp_archive` 自动执行并复验 resolved。
+- 冒烟 46 → **57 PASS / 0 FAIL**（含过期结论检出、四类规则求值、规则 auto 归档复验销项、规则 confirm 不越权执行）。
+
 ## 1.2.0 — 2026-12-29
 
 - **从「巡检」升级为「巡检→根因→按规矩最小修复→复验→销项」**：

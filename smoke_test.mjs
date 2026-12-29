@@ -132,6 +132,38 @@ ok(/未找到 finding/.test(hr.result), 'handle unknown finding returns friendly
 const led2 = readFileSync(join(data, 'ledger.jsonl'), 'utf8')
 ok(/"action":"handle"/.test(led2) && /"resolution_status":"resolved"/.test(led2), 'handle ledger entries written (incl resolved)')
 
+// ---------- v1.3.0: 过期结论 + 用户规则引擎（rules.json） ----------
+const oldConc = join(ws, '测试结论_旧.md'); writeFileSync(oldConc, '# 旧结论\n', 'utf8'); utimesSync(oldConc, old, old)
+const ruleTmp = join(ws, 'old_rule_test.tmp'); writeFileSync(ruleTmp, 'old', 'utf8'); utimesSync(ruleTmp, old, old)
+const rulesFile2 = join(data, 'rules.json')
+writeFileSync(rulesFile2, JSON.stringify({ project: 'smoke-project', rules: [
+  { id: 'r_fresh', name: '报告必须新鲜', type: 'file_fresh', path: oldConc, maxAgeMin: 60, level: 'P2', permission: 'report_only', minimal_action: '重跑并更新该报告', rule_basis: '用户要求：报告须在时限内更新' },
+  { id: 'r_exists', name: '必需文件存在', type: 'file_exists', path: join(ws, '_required_missing.md'), level: 'P2', permission: 'confirm', minimal_action: '创建缺失文件', rule_basis: '用户要求：必需产物存在' },
+  { id: 'r_forbidden', name: '禁止明文密钥', type: 'forbidden', path: join(ws, 'note.md'), pattern: 'api_key=', level: 'P1', permission: 'report_only', minimal_action: '移除明文密钥', rule_basis: '红线：禁止明文凭据' },
+  { id: 'r_temp', name: '规则归档过期临时件', type: 'temp_archive', dir: ws, pattern: '^old_rule_.*\\.tmp$', staleDays: 3, level: 'P2', permission: 'auto', minimal_action: '改名归档 *.sweeper_archived_<时间>' },
+] }), 'utf8')
+mr = await tools.sweeper_scan.execute({}, exec)
+ok(/过期结论/.test(mr.result), 'stale conclusion detected')
+ok(/规则「报告必须新鲜」/.test(mr.result) && /规则「必需文件存在」/.test(mr.result) && /规则「禁止明文密钥」/.test(mr.result) && /规则「规则归档过期临时件」/.test(mr.result), 'rules engine evaluates all 4 rule types')
+ok(/规则「报告必须新鲜」.*权限=report_only/.test(mr.result.replace(/\n/g, ' ')) || /权限=report_only/.test(mr.result), 'rule permission surfaced in scan text')
+const lastRules = JSON.parse(readFileSync(join(data, 'last.json'), 'utf8'))
+ok(lastRules.rulesChecked === 4, 'rulesChecked=4: ' + lastRules.rulesChecked)
+const concF = lastRules.findings.find((f) => f.category === '过期结论')
+ok(concF && concF.permission === 'confirm' && /复核/.test(concF.minimal_action), 'stale conclusion finding has confirm + review action')
+const tempRuleF = lastRules.findings.find((f) => f.category === '规则违规' && f.rule_id === 'r_temp')
+ok(tempRuleF && tempRuleF.permission === 'auto', 'temp_archive rule finding permission auto')
+const freshRuleF = lastRules.findings.find((f) => f.category === '规则违规' && f.rule_id === 'r_fresh')
+ok(freshRuleF && /产物过期/.test(freshRuleF.title) && /时限/.test(freshRuleF.root_cause), 'file_fresh rule flags stale artifact with root cause')
+hr = await tools.sweeper_handle.execute({ finding_id: tempRuleF.id }, exec)
+hj = JSON.parse(hr.result)
+ok(hj.mode === 'one' && hj.finding.executed === true && hj.finding.resolution_status === 'resolved', 'handle executes temp_archive rule -> resolved')
+ok(!existsSync(ruleTmp) && readdirSync(ws).some((n) => n.startsWith('old_rule_test.tmp.sweeper_archived_')), 'rule temp archived by rename (not deleted)')
+ok(/已消除/.test(hj.finding.verify_reading), 'rule verify_reading shows rule cleared: ' + hj.finding.verify_reading)
+const existsRuleF = lastRules.findings.find((f) => f.category === '规则违规' && f.rule_id === 'r_exists')
+hr = await tools.sweeper_handle.execute({ finding_id: existsRuleF.id }, exec)
+hj = JSON.parse(hr.result)
+ok(hj.mode === 'one' && hj.outcome.action === 'needs_confirm' && hj.finding.executed === false, 'confirm rule not executed without confirm')
+
 console.log(`SMOKE ${fail ? 'FAIL' : 'PASS'} pass=${pass} fail=${fail}`)
 try { rmSync(root, { recursive: true, force: true }) } catch {}
 process.exit(fail ? 1 : 0)
