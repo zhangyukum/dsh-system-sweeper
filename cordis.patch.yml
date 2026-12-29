@@ -1,0 +1,6 @@
+- insert:
+    - id: system-sweeper
+      name: dsh-system-sweeper
+      config:
+        workspace: ''
+        intervalMin: 30
