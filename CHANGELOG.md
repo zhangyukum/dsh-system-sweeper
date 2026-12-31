@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.0.0 — 2026-12-29
+
+- **升级为「体系医生」**：在保留全部旧能力与旧规则兼容的基础上，增加「目标/标准 → 检查 → 授权修复 → 备份 → 复扫销项 → 每日医生报告」完整闭环。
+- **目标与标准评分**：`rules.json` 顶层新增可选 `goals`（`id / name / target / rule_ids`）或规则上用 `goal_id` 关联；每次巡检/医生处置输出「目标达成 x/y」、规则通过/失败数和失败规则清单（无 `goals` 时自动把全部规则归成一个标准全通过目标）。
+- **新增规则类型 `command`（别名 `command_check`）**：运行配置的只读检查命令（`check.command/args/cwd/...`，无 shell、`windowsHide`、超时），按退出码 + 可选 `failPattern`/`passPattern` 判定；命令不通过生成「规则违规」finding。
+- **新增显式授权修复 `repair`**：`repair.kind=command` + `repair.command/args/cwd`，仅当规则 `permission=auto`（或 confirm 经 `confirm=true`）且脚本位于 `doctor.json.trustedRepairRoots` 内时执行；`forbidden` 规则不会被自动改写（auto 降级 confirm）；`report_only` 永不执行；跨会话/改阈值/凭据类仍只报告。
+- **修复安全护栏**：修复前把 `repair.backup` 指定文件（`file_fresh/file_exists` 默认备份目标文件）复制到 `~/.dsh/system-sweeper/backups/<时间>/`；使用 `spawnSync` 无 shell、`windowsHide:true`、超时、输出脱敏截断；修复后必须复扫该规则不再命中才标 resolved，否则保持 open 并记录读数；单轮自动修复上限 `maxRepairPerRun`（默认 5，可在 `doctor.json` 配置）。
+- **新增工具 `sweeper_doctor`**（第 6 个工具）：执行完整医生闭环并输出目标达成与修复/销项读数；`sweeper_fix` 兼容旧名并升级为同一闭环；每 30 分钟自动巡检同步执行。
+- **新增每日医生报告**：`reports/latest_doctor.md` 与 `reports/doctor_daily_YYYYMMDD.md`，包含目标表、本轮处置前后对比、每条规则的动作/执行/复验/备份读数、待确认与只报告清单、规则明细；`latest_fix.md` 与 `ledger.jsonl` 同步记录。
+- 冒烟测试 57 → **76 PASS / 0 FAIL**（新增 goals 评分、command 检查、auto 修复、备份旧内容、信任根越权拒绝、confirm 需确认、report_only 拒执行、每日报告与二次复跑）。
+
 ## 1.3.0 — 2026-12-29
 
 - **按用户要求/规矩/设计/目的查错并修复目标体系（项目）**：新增规则引擎 `~/.dsh/system-sweeper/rules.json`（可用 config `rulesFile` 覆盖），每条规则可声明 `id / name / type / level / permission / root_cause / rule_basis / minimal_action / owner_session`，支持四类规则：

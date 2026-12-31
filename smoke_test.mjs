@@ -32,8 +32,9 @@ let pass = 0, fail = 0
 const ok = (c, m) => { if (c) pass++; else { fail++; console.log('FAIL:', m) } }
 
 ok(name === 'dsh-system-sweeper', 'name')
-ok(Object.keys(tools).length === 5, '5 tools: ' + Object.keys(tools).join(','))
+ok(Object.keys(tools).length === 6, '6 tools: ' + Object.keys(tools).join(','))
 ok(!!tools.sweeper_handle, 'sweeper_handle tool registered')
+ok(!!tools.sweeper_doctor, 'sweeper_doctor tool registered')
 ok(/不删除/.test(promptText) && /不改生产阈值/.test(promptText) && /自动改名归档/.test(promptText) && /复扫/.test(promptText), 'prompt has red lines + auto-remediation rule')
 
 let r = await tools.sweeper_scan.execute({}, exec)
@@ -163,6 +164,84 @@ const existsRuleF = lastRules.findings.find((f) => f.category === '规则违规'
 hr = await tools.sweeper_handle.execute({ finding_id: existsRuleF.id }, exec)
 hj = JSON.parse(hr.result)
 ok(hj.mode === 'one' && hj.outcome.action === 'needs_confirm' && hj.finding.executed === false, 'confirm rule not executed without confirm')
+
+// ---------- v2.0.0: 体系医生 goals / command check / safe auto-repair / backup / trust gate / daily report ----------
+const repairScript = join(ws, '_doctor_repair.mjs')
+writeFileSync(repairScript, [
+  "import { writeFileSync, appendFileSync } from 'node:fs'",
+  "import { join } from 'node:path'",
+  "const target = process.argv[2] || 'doctor_result.txt'",
+  "const content = process.argv[3] || 'fixed'",
+  "writeFileSync(join(process.cwd(), target), content, 'utf8')",
+  "appendFileSync(join(process.cwd(), '_doctor_repair_calls.log'), target + '\\n', 'utf8')",
+].join('\n'), 'utf8')
+const checkScript = join(ws, '_doctor_check.mjs')
+writeFileSync(checkScript, [
+  "import { existsSync } from 'node:fs'",
+  "import { join } from 'node:path'",
+  "if (!existsSync(join(process.cwd(), 'doctor_gate.txt'))) { console.log('GATE_CLOSED'); process.exit(2) }",
+  "console.log('GATE_OPEN')",
+].join('\n'), 'utf8')
+const untrustedScript = join(root, '_doctor_untrusted.mjs')
+writeFileSync(untrustedScript, "import { writeFileSync } from 'node:fs'; import { join } from 'node:path'; writeFileSync(join(process.cwd(), 'doctor_untrusted_marker.txt'), 'RAN', 'utf8')\n", 'utf8')
+const freshTarget = join(ws, 'doctor_fresh.md'); writeFileSync(freshTarget, 'OLD', 'utf8'); utimesSync(freshTarget, old, old)
+const missingTarget = join(ws, 'doctor_missing.txt')
+const untrustedTarget = join(ws, 'doctor_untrusted_target.txt')
+const confirmTarget = join(ws, 'doctor_confirm_target.txt')
+const reportOnlyTarget = join(ws, 'doctor_reportonly_target.txt')
+writeFileSync(join(data, 'doctor.json'), JSON.stringify({ enabled: true, trustedRepairRoots: [ws, data], maxRepairPerRun: 10, repairTimeoutMs: 15000 }), 'utf8')
+writeFileSync(rulesFile2, JSON.stringify({
+  project: 'doctor-smoke',
+  goals: [
+    { id: 'g_achieve', name: '自动修复目标', target: '检查/缺失/过期全部通过', rule_ids: ['r_cmd', 'r_missing', 'r_fresh'] },
+    { id: 'g_fail', name: '授权边界目标', target: '越权脚本不执行', rule_ids: ['r_untrusted'] },
+    { id: 'g_confirm', name: '确认修复目标', target: 'confirm 规则经确认后通过', rule_ids: ['r_confirm'] },
+  ],
+  rules: [
+    { id: 'r_cmd', name: '命令检查并修复', type: 'command', permission: 'auto', goal_id: 'g_achieve', check: { command: 'node', args: ['_doctor_check.mjs'], cwd: ws, timeoutMs: 15000 }, repair: { kind: 'command', command: 'node', args: ['_doctor_repair.mjs', 'doctor_gate.txt', 'OPEN'], cwd: ws, timeoutMs: 15000 }, level: 'P2', minimal_action: '跑修复脚本生成门禁文件', rule_basis: 'smoke：命令检查 + 授权修复' },
+    { id: 'r_missing', name: '缺失产物补建', type: 'file_exists', path: missingTarget, permission: 'auto', goal_id: 'g_achieve', repair: { kind: 'command', command: 'node', args: ['_doctor_repair.mjs', 'doctor_missing.txt', 'FIXED'], cwd: ws, timeoutMs: 15000 }, level: 'P2', minimal_action: '跑修复脚本生成缺失产物', rule_basis: 'smoke：file_exists + repair' },
+    { id: 'r_fresh', name: '过期报告刷新并备份', type: 'file_fresh', path: freshTarget, maxAgeMin: 1, permission: 'auto', goal_id: 'g_achieve', repair: { kind: 'command', command: 'node', args: ['_doctor_repair.mjs', 'doctor_fresh.md', 'NEW'], cwd: ws, timeoutMs: 15000, backup: [freshTarget] }, level: 'P2', minimal_action: '备份后刷新报告', rule_basis: 'smoke：file_fresh + backup + repair' },
+    { id: 'r_untrusted', name: '越权脚本必须被拒', type: 'file_exists', path: untrustedTarget, permission: 'auto', goal_id: 'g_fail', repair: { kind: 'command', command: 'node', args: [untrustedScript], cwd: ws, timeoutMs: 15000 }, level: 'P2', minimal_action: '不得执行', rule_basis: 'smoke：信任根边界' },
+    { id: 'r_confirm', name: '确认后才执行', type: 'file_exists', path: confirmTarget, permission: 'confirm', goal_id: 'g_confirm', repair: { kind: 'command', command: 'node', args: ['_doctor_repair.mjs', 'doctor_confirm_target.txt', 'CONFIRMED'], cwd: ws, timeoutMs: 15000 }, level: 'P2', minimal_action: '确认后跑修复脚本', rule_basis: 'smoke：confirm' },
+    { id: 'r_reportonly', name: '只报告不执行', type: 'file_exists', path: reportOnlyTarget, permission: 'report_only', repair: { kind: 'command', command: 'node', args: ['_doctor_repair.mjs', 'doctor_reportonly_target.txt', 'SHOULD_NOT_RUN'], cwd: ws, timeoutMs: 15000 }, level: 'P1', minimal_action: '人工核对', rule_basis: 'smoke：report_only' },
+  ],
+}), 'utf8')
+mr = await tools.sweeper_scan.execute({}, exec)
+ok(/目标达成：0\/3/.test(mr.result), 'goals scorecard present before repair: ' + mr.result.split('\n')[1])
+let dr = await tools.sweeper_doctor.execute({}, exec)
+ok(/清道夫·体系医生/.test(dr.result) && /目标达成：1\/3/.test(dr.result), 'doctor runs and goal g_achieve achieved: ' + dr.result.split('\n')[0])
+ok(/规则自动修复尝试 4 条，复验销项 3 条/.test(dr.result), 'doctor auto-repairs 4 rules and resolves 3: ' + dr.result)
+ok(existsSync(join(ws, 'doctor_gate.txt')) && readFileSync(join(ws, 'doctor_gate.txt'), 'utf8') === 'OPEN', 'command check + repair created gate file')
+ok(existsSync(missingTarget) && readFileSync(missingTarget, 'utf8') === 'FIXED', 'file_exists repair created missing target')
+ok(readFileSync(freshTarget, 'utf8') === 'NEW', 'file_fresh repair refreshed target')
+const backupDirs = readdirSync(join(data, 'backups'))
+let backupOld = false
+for (const d of backupDirs) { const dir = join(data, 'backups', d); for (const f of readdirSync(dir)) { try { if (readFileSync(join(dir, f), 'utf8') === 'OLD') backupOld = true } catch {} } }
+ok(backupDirs.length > 0 && backupOld, 'backup before repair contains old content: ' + backupDirs.join(','))
+ok(!existsSync(join(ws, 'doctor_untrusted_marker.txt')) && !existsSync(untrustedTarget), 'untrusted script outside repair roots was not executed')
+const docMd = readFileSync(join(data, 'reports', 'latest_doctor.md'), 'utf8')
+ok(/目标与标准/.test(docMd) && /越权脚本必须被拒/.test(docMd) && /未达成/.test(docMd) && /r_untrusted/.test(docMd), 'doctor report includes goals + failed rule detail')
+const dailyFiles = readdirSync(join(data, 'reports')).filter((n) => /^doctor_daily_\d{8}\.md$/.test(n))
+ok(dailyFiles.length === 1, 'doctor daily report written: ' + dailyFiles.join(','))
+ok(/不在允许修复根目录/.test(docMd) || /不在允许修复根目录/.test(readFileSync(join(data, 'reports', 'latest_fix.md'), 'utf8')), 'trust-boundary error recorded in report')
+let lastJson = JSON.parse(readFileSync(join(data, 'last.json'), 'utf8'))
+const confirmF = lastJson.findings.find((f) => f.rule_id === 'r_confirm')
+ok(confirmF && confirmF.permission === 'confirm' && !existsSync(confirmTarget), 'confirm rule is pending before confirmation')
+hr = await tools.sweeper_handle.execute({ finding_id: confirmF.id }, exec)
+hj = JSON.parse(hr.result)
+ok(hj.outcome.action === 'needs_confirm' && !existsSync(confirmTarget), 'confirm rule not executed without confirm=true')
+hr = await tools.sweeper_handle.execute({ finding_id: confirmF.id, confirm: true }, exec)
+hj = JSON.parse(hr.result)
+ok(hj.outcome.action === 'executed' && hj.finding.resolution_status === 'resolved' && existsSync(confirmTarget), 'confirm=true executes rule repair and resolves: ' + JSON.stringify(hj.finding.verify_reading))
+lastJson = JSON.parse(readFileSync(join(data, 'last.json'), 'utf8'))
+const reportF = lastJson.findings.find((f) => f.rule_id === 'r_reportonly')
+ok(reportF && reportF.permission === 'report_only', 'report_only rule stays report_only')
+hr = await tools.sweeper_handle.execute({ finding_id: reportF.id, confirm: true }, exec)
+hj = JSON.parse(hr.result)
+ok(hj.outcome.action === 'report_only' && !existsSync(reportOnlyTarget), 'report_only rule refuses execution even with confirm=true')
+dr = await tools.sweeper_doctor.execute({}, exec)
+ok(/目标达成：2\/3/.test(dr.result), 'after confirm g_confirm achieved -> goals 2/3: ' + dr.result.split('\n')[0])
+ok(/规则自动修复尝试 1 条，复验销项 0 条/.test(dr.result), 'second doctor run only retries remaining auto failure, 0 resolved: ' + dr.result)
 
 console.log(`SMOKE ${fail ? 'FAIL' : 'PASS'} pass=${pass} fail=${fail}`)
 try { rmSync(root, { recursive: true, force: true }) } catch {}
